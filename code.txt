@@ -1,0 +1,86 @@
+import {
+    test as base,
+    expect,
+    request as apiRequest,
+    APIRequestContext
+} from '@playwright/test';
+
+import 'dotenv/config';
+
+// Test-scoped fixtures
+type TestFixtures = {
+    salesforceRequest: APIRequestContext;
+};
+
+// Worker-scoped fixtures
+type WorkerFixtures = {
+    accessToken: string;
+};
+
+export const test = base.extend<TestFixtures, WorkerFixtures>({
+
+    // Worker-scoped fixture
+    accessToken: [
+        async ({}, use) => {
+
+            // Create context manually
+            const context = await apiRequest.newContext();
+
+            try {
+                // Authenticate with Salesforce
+                const response = await context.post(
+                    `${process.env.SF_BASE_URL}/services/oauth2/token`,
+                    {
+                        form: {
+                            grant_type: 'client_credentials',
+                            client_id: process.env.SF_CLIENT_ID!,
+                            client_secret: process.env.SF_CLIENT_SECRET!
+                        }
+                    }
+                );
+
+                expect(response.status()).toBe(200);
+
+                const body = await response.json();
+
+                const token = body.access_token;
+
+                expect(typeof token).toBe('string');
+                expect(token).not.toBe('');
+
+                console.log('Salesforce authentication completed');
+
+                // Provide token to dependent fixtures
+                await use(token);
+
+            } finally {
+                await context.dispose();
+            }
+        },
+
+        { scope: 'worker' }
+    ],
+
+    // Test-scoped fixture
+    salesforceRequest: async ({ accessToken }, use) => {
+
+        const context = await apiRequest.newContext({
+
+            baseURL: process.env.SF_BASE_URL,
+
+            extraHTTPHeaders: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json'
+            }
+        });
+
+        try {
+            await use(context);
+        } finally {
+            await context.dispose();
+        }
+    }
+
+});
+
+export { expect };
